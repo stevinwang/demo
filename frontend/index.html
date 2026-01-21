@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>面试总结分析工具（MVP）</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- 使用 CDN 引入 Vue 3，满足“前端用 Vue”的要求，同时保持极简，无需构建工具 -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+          sans-serif;
+        margin: 0;
+        padding: 16px;
+        background-color: #f5f5f5;
+      }
+      .container {
+        max-width: 960px;
+        margin: 0 auto;
+        background: #fff;
+        padding: 16px;
+        border-radius: 8px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+      }
+      .header {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin-bottom: 12px;
+      }
+      .header-title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+      }
+      .header-subtitle {
+        margin: 0;
+        font-size: 13px;
+        color: #666;
+      }
+      textarea {
+        width: 100%;
+        min-height: 160px;
+        resize: vertical;
+        padding: 8px;
+        font-family: monospace;
+      }
+      button {
+        padding: 8px 16px;
+        margin-top: 8px;
+        cursor: pointer;
+        border-radius: 4px;
+        border: none;
+        background-color: #1976d2;
+        color: #fff;
+        font-size: 14px;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 8px;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .meta {
+        font-size: 12px;
+        color: #888;
+      }
+      .results {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+        margin-top: 16px;
+      }
+      .summary-panel {
+        margin-top: 16px;
+        padding: 10px 12px;
+        border-radius: 6px;
+        background: #e3f2fd;
+        border: 1px solid #bbdefb;
+        font-size: 13px;
+        color: #1a237e;
+      }
+      .summary-title {
+        margin: 0 0 4px 0;
+        font-weight: 600;
+        font-size: 14px;
+      }
+      @media (max-width: 768px) {
+        .results {
+          grid-template-columns: 1fr;
+        }
+      }
+      .panel {
+        border: 1px solid #e0e0e0;
+        border-radius: 6px;
+        padding: 8px 12px;
+        background: #fafafa;
+      }
+      .panel h3 {
+        margin-top: 0;
+        font-size: 14px;
+      }
+      ul {
+        padding-left: 16px;
+      }
+      .error {
+        color: #d32f2f;
+        margin-top: 8px;
+      }
+      .status-info {
+        margin-top: 8px;
+        font-size: 12px;
+        color: #666;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="container">
+      <div class="header">
+        <h2 class="header-title">Interview Summary 分析工具（MVP）</h2>
+        <p class="header-subtitle">
+          粘贴一段面试文字稿，点击「分析」，快速获得高亮点 / 低亮点 / 关键信息。
+        </p>
+      </div>
+
+      <textarea
+        v-model="transcript"
+        placeholder="在此粘贴面试文字稿内容..."
+      ></textarea>
+      <div class="toolbar">
+        <button @click="analyze" :disabled="loading">
+          {{ loading ? "分析中..." : "开始分析" }}
+        </button>
+        <div class="meta">
+          字数：{{ transcript.length }}，状态：
+          <span v-if="loading">请求中</span>
+          <span v-else-if="hasResult">已返回结果</span>
+          <span v-else>等待输入</span>
+        </div>
+      </div>
+      <div class="error" v-if="error">{{ error }}</div>
+      <div
+        class="status-info"
+        v-if="!error && !loading && !hasResult && transcript.trim()"
+      >
+        当前没有可展示的分析结果，可能是输入文本过短或不包含明显信号。
+      </div>
+
+      <div class="summary-panel" v-if="hasResult">
+        <p class="summary-title">整体概览（Summary）</p>
+        <p>{{ overallSummary }}</p>
+      </div>
+
+      <div class="results" v-if="hasResult">
+        <div class="panel">
+          <h3>高亮点（Highlights）</h3>
+          <ul>
+            <li v-for="(item, idx) in result.highlights" :key="'h-'+idx">
+              <div>{{ item.summary }}</div>
+              <small v-if="item.evidence">证据：{{ item.evidence }}</small>
+            </li>
+          </ul>
+        </div>
+
+        <div class="panel">
+          <h3>低亮点 / 风险点（Lowlights）</h3>
+          <ul>
+            <li v-for="(item, idx) in result.lowlights" :key="'l-'+idx">
+              <div>{{ item.summary }}</div>
+              <small v-if="item.risk_level">风险等级：{{ item.risk_level }}</small>
+              <br v-if="item.risk_level && item.evidence" />
+              <small v-if="item.evidence">证据：{{ item.evidence }}</small>
+            </li>
+          </ul>
+        </div>
+
+        <div class="panel">
+          <h3>关键信息（Key Entities）</h3>
+          <ul>
+            <li v-for="(item, idx) in result.entities" :key="'e-'+idx">
+              <div>
+                [{{ item.type }}] {{ item.name }}
+              </div>
+              <small v-if="item.context">{{ item.context }}</small>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const { createApp } = Vue;
+
+      createApp({
+        data() {
+          return {
+            transcript: "",
+            result: {
+              highlights: [],
+              lowlights: [],
+              entities: [],
+            },
+            loading: false,
+            error: "",
+          };
+        },
+        computed: {
+          hasResult() {
+            return (
+              this.result.highlights.length > 0 ||
+              this.result.lowlights.length > 0 ||
+              this.result.entities.length > 0
+            );
+          },
+          overallSummary() {
+            const h = this.result.highlights.length;
+            const l = this.result.lowlights.length;
+            const e = this.result.entities.length;
+
+            if (!this.hasResult) {
+              return "";
+            }
+
+            let base = `基于当前面试文字稿，分析得到 ${h} 个高亮点、${l} 个低亮点 / 风险点、${e} 条关键信息。`;
+
+            const firstHighlight =
+              this.result.highlights && this.result.highlights[0]
+                ? this.result.highlights[0].summary
+                : "";
+            const firstLowlight =
+              this.result.lowlights && this.result.lowlights[0]
+                ? this.result.lowlights[0].summary
+                : "";
+
+            const extraParts = [];
+            if (firstHighlight) {
+              extraParts.push(`亮点示例：「${firstHighlight}」。`);
+            }
+            if (firstLowlight) {
+              extraParts.push(`风险示例：「${firstLowlight}」。`);
+            }
+
+            if (extraParts.length > 0) {
+              base += " " + extraParts.join(" ");
+            }
+
+            return base;
+          },
+        },
+        methods: {
+          async analyze() {
+            this.error = "";
+            this.result = { highlights: [], lowlights: [], entities: [] };
+
+            if (!this.transcript.trim()) {
+              this.error = "请输入或粘贴至少一小段面试文字稿，再点击分析。";
+              return;
+            }
+
+            this.loading = true;
+            try {
+              const res = await fetch("/api/analyze", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify({ transcript: this.transcript }),
+              });
+              if (!res.ok) {
+                let message =
+                  "分析失败，请稍后重试（HTTP " + res.status + "）。";
+                if (res.status >= 500) {
+                  message =
+                    "服务器暂时出现问题，请稍后再试。如果多次失败，请联系维护同学。";
+                } else if (res.status === 400) {
+                  message =
+                    "请求参数无效，请检查输入内容是否为正常的面试文字稿。";
+                }
+                throw new Error(message);
+              }
+              const data = await res.json();
+              this.result = {
+                highlights: data.highlights || [],
+                lowlights: data.lowlights || [],
+                entities: data.entities || [],
+              };
+            } catch (e) {
+              this.error =
+                e instanceof Error && e.message
+                  ? e.message
+                  : "分析过程中出现未知错误，请稍后重试。";
+            } finally {
+              this.loading = false;
+            }
+          },
+        },
+      }).mount("#app");
+    </script>
+  </body>
+  </html>
+
